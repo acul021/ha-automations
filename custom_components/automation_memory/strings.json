@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Create a memory",
+        "description": "A memory is a sensor that automations can store values in. The values survive restarts.",
+        "data": {
+          "name": "Name"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_a_memory": {
+      "message": "{entity_id} is not an Automation Memory sensor."
+    },
+    "not_loaded": {
+      "message": "The memory behind {entity_id} is not loaded."
+    }
+  },
+  "services": {
+    "set": {
+      "name": "Set value",
+      "description": "Stores a value under a key. An existing value is replaced.",
+      "fields": {
+        "entity_id": {
+          "name": "Memory",
+          "description": "The memory sensor to store the value in."
+        },
+        "key": {
+          "name": "Key",
+          "description": "Name under which the value is stored."
+        },
+        "value": {
+          "name": "Value",
+          "description": "Any value: text, number, list or mapping."
+        }
+      }
+    },
+    "get": {
+      "name": "Get value",
+      "description": "Returns the value stored under a key.",
+      "fields": {
+        "entity_id": {
+          "name": "Memory",
+          "description": "The memory sensor to read from."
+        },
+        "key": {
+          "name": "Key",
+          "description": "Name of the value."
+        },
+        "default": {
+          "name": "Default",
+          "description": "Returned when the key does not exist."
+        }
+      }
+    },
+    "delete": {
+      "name": "Delete value",
+      "description": "Removes a key and its value.",
+      "fields": {
+        "entity_id": {
+          "name": "Memory",
+          "description": "The memory sensor to delete from."
+        },
+        "key": {
+          "name": "Key",
+          "description": "Name of the value to delete."
+        }
+      }
+    }
+  }
+}

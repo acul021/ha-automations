@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Merker anlegen",
+        "description": "Ein Merker ist ein Sensor, in dem Automationen Werte speichern können. Die Werte bleiben über Neustarts erhalten.",
+        "data": {
+          "name": "Name"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_a_memory": {
+      "message": "{entity_id} ist kein Automation-Memory-Sensor."
+    },
+    "not_loaded": {
+      "message": "Der Merker hinter {entity_id} ist nicht geladen."
+    }
+  },
+  "services": {
+    "set": {
+      "name": "Wert speichern",
+      "description": "Speichert einen Wert unter einem Schlüssel. Ein vorhandener Wert wird ersetzt.",
+      "fields": {
+        "entity_id": {
+          "name": "Merker",
+          "description": "Der Merker-Sensor, in dem der Wert gespeichert wird."
+        },
+        "key": {
+          "name": "Schlüssel",
+          "description": "Name, unter dem der Wert gespeichert wird."
+        },
+        "value": {
+          "name": "Wert",
+          "description": "Beliebiger Wert: Text, Zahl, Liste oder Zuordnung."
+        }
+      }
+    },
+    "get": {
+      "name": "Wert lesen",
+      "description": "Gibt den Wert zurück, der unter einem Schlüssel gespeichert ist.",
+      "fields": {
+        "entity_id": {
+          "name": "Merker",
+          "description": "Der Merker-Sensor, aus dem gelesen wird."
+        },
+        "key": {
+          "name": "Schlüssel",
+          "description": "Name des Werts."
+        },
+        "default": {
+          "name": "Standardwert",
+          "description": "Wird zurückgegeben, wenn der Schlüssel nicht existiert."
+        }
+      }
+    },
+    "delete": {
+      "name": "Wert löschen",
+      "description": "Entfernt einen Schlüssel und seinen Wert.",
+      "fields": {
+        "entity_id": {
+          "name": "Merker",
+          "description": "Der Merker-Sensor, aus dem gelöscht wird."
+        },
+        "key": {
+          "name": "Schlüssel",
+          "description": "Name des Werts, der gelöscht wird."
+        }
+      }
+    }
+  }
+}

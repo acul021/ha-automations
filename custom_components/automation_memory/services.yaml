@@ -1,0 +1,50 @@
+set:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: automation_memory
+          domain: sensor
+    key:
+      required: true
+      example: automation.night_mode
+      selector:
+        text:
+    value:
+      required: true
+      example: '{"climate.living_room": "eco"}'
+      selector:
+        object:
+
+get:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: automation_memory
+          domain: sensor
+    key:
+      required: true
+      example: automation.night_mode
+      selector:
+        text:
+    default:
+      required: false
+      selector:
+        object:
+
+delete:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: automation_memory
+          domain: sensor
+    key:
+      required: true
+      example: automation.night_mode
+      selector:
+        text:

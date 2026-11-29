@@ -1,0 +1,13 @@
+{
+  "domain": "automation_memory",
+  "name": "Automation Memory",
+  "codeowners": ["@acul021"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/acul021/ha-automations",
+  "integration_type": "helper",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/acul021/ha-automations/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
