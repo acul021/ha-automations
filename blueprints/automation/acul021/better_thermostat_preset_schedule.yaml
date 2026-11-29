@@ -2,44 +2,49 @@
 # https://github.com/KartoffelToby/better_thermostat/blob/master/blueprints/night_mode.yaml
 #
 # Changes compared to the original:
-# - The night preset comes from the additional data of the active schedule
-#   block (key configurable, default "preset"). Blocks without it use the
-#   default night preset.
+# - The preset comes from the additional data of the active schedule block
+#   (key configurable, default "preset"). Blocks without it use the default
+#   preset.
+# - With a memory helper, each thermostat gets back the preset it had before
+#   the schedule started, as long as nobody changed it in between. Without
+#   one, it gets "none" like in the original.
 # - Thermostats on one of the "do not activate on" presets keep their preset.
-#   With a memory helper, they get whichever of their preset and the night
-#   preset has the lower temperature, and get their own preset back when the
-#   night ends.
-# - When the night ends, only thermostats still on the night preset change.
-#   A preset someone set by hand during the night stays.
+#   With a memory helper, they get whichever of their preset and the schedule
+#   preset has the lower temperature.
+# - A preset someone set by hand while the schedule is on stays.
 # - Thermostats that are switched off are left alone.
 
 blueprint:
-  name: Better Thermostat Nachtabsenkung
+  name: Better Thermostat Preset-Zeitplan
   description: >
-    Setzt Better-Thermostat-Thermostate auf das Nacht-Preset, solange der
-    Zeitplan aktiv ist, und danach zurück auf "none".
+    Setzt Better-Thermostat-Thermostate auf ein Preset, solange der Zeitplan
+    aktiv ist.
 
 
-    Das Nacht-Preset kommt aus den zusätzlichen Daten des aktiven
-    Zeitplan-Blocks, zum Beispiel `preset: eco`. Blöcke ohne diesen Eintrag
-    nutzen das Standard-Nacht-Preset.
+    Das Preset kommt aus den zusätzlichen Daten des aktiven Zeitplan-Blocks,
+    zum Beispiel `preset: eco`. Blöcke ohne diesen Eintrag nutzen das
+    Standard-Preset.
+
+
+    Mit Merker-Helfer bekommt jedes Thermostat am Ende des Zeitplans das
+    Preset zurück, das es vorher hatte. Ohne Merker bekommt es "none". Wurde
+    das Preset während des Zeitplans von Hand geändert, bleibt es.
 
 
     Thermostate auf einem der Presets unter "Nicht aktivieren bei" behalten
-    ihr Preset. Ist ein Merker-Helfer eingetragen, bekommen sie stattdessen
-    das Preset mit der niedrigeren Temperatur (ihr eigenes oder das
-    Nacht-Preset) und am Ende der Nacht ihr eigenes Preset zurück.
+    ihr Preset. Mit Merker-Helfer bekommen sie stattdessen das Preset mit der
+    niedrigeren Temperatur (ihr eigenes oder das aus dem Zeitplan).
   domain: automation
   input:
-    night_times_schedule:
+    schedule_entity:
       name: Zeitplan
-      description: Zeitplan-Helfer, der während der Nachtabsenkung "an" ist.
+      description: Zeitplan-Helfer. Solange er "an" ist, gilt das Preset.
       selector:
         entity:
           domain: schedule
     thermostats:
       name: Thermostate
-      description: Better-Thermostat-Entitäten, die abgesenkt werden.
+      description: Better-Thermostat-Entitäten, die das Preset bekommen.
       selector:
         entity:
           integration: better_thermostat
@@ -49,12 +54,12 @@ blueprint:
       name: Schlüssel in den Zeitplan-Daten
       description: >
         Name des Eintrags in den zusätzlichen Daten eines Zeitplan-Blocks,
-        der das Nacht-Preset enthält.
+        der das Preset enthält.
       default: preset
       selector:
         text:
     default_preset:
-      name: Standard-Nacht-Preset
+      name: Standard-Preset
       description: Gilt für Zeitplan-Blöcke ohne Preset in den zusätzlichen Daten.
       default: sleep
       selector:
@@ -87,9 +92,9 @@ blueprint:
     memory:
       name: Merker-Helfer (optional)
       description: >
-        Text-Helfer (input_text, maximale Länge 255). Speichert, welches
-        Preset die Thermostate unter "Nicht aktivieren bei" vor der Nacht
-        hatten. Ohne Merker bleiben diese Thermostate einfach unverändert.
+        Text-Helfer (input_text, maximale Länge 255). Speichert das Preset,
+        das jedes Thermostat vor dem Zeitplan hatte. Ohne Merker gehen die
+        Thermostate am Ende auf "none".
       default: ""
       selector:
         entity:
@@ -109,7 +114,7 @@ triggers:
   # No from/to, so a switch between two adjacent schedule blocks with
   # different data also triggers.
   - trigger: state
-    entity_id: !input night_times_schedule
+    entity_id: !input schedule_entity
 
 conditions:
   # Ignore transitions from or to unavailable/unknown, for example during a
@@ -125,24 +130,27 @@ conditions:
 
 actions:
   - variables:
-      night_on: "{{ trigger.to_state.state == 'on' }}"
+      schedule_on: "{{ trigger.to_state.state == 'on' }}"
       was_on: "{{ trigger.from_state.state == 'on' }}"
+      starting: "{{ schedule_on and not was_on }}"
       new_preset: >-
         {{ (trigger.to_state.attributes.get(preset_attribute) or default_preset)
-           if night_on else 'none' }}
+           if schedule_on else 'none' }}
       old_preset: >-
         {{ (trigger.from_state.attributes.get(preset_attribute) or default_preset)
            if was_on else '' }}
       use_memory: "{{ memory is string and memory.startswith('input_text.') }}"
       active: "{{ thermostats | reject('is_state', 'off') | list }}"
+      # Previous presets. Only presets other than "none" are stored, to stay
+      # within the 255 characters of the text helper.
       remembered: >-
         {% if not use_memory %}
           {{ {} }}
-        {% elif night_on and not was_on %}
+        {% elif starting %}
           {% set ns = namespace(d={}) %}
           {% for e in active %}
             {% set p = state_attr(e, 'preset_mode') %}
-            {% if p in skip_presets %}
+            {% if p and p != 'none' %}
               {% set ns.d = dict(ns.d, **{e: p}) %}
             {% endif %}
           {% endfor %}
@@ -152,13 +160,13 @@ actions:
           {{ (m | from_json) if m.startswith('{') else {} }}
         {% endif %}
 
-  # A block change within the night with the same preset changes nothing.
+  # A block change with the same preset changes nothing.
   - condition: template
-    value_template: "{{ not (night_on and was_on and new_preset == old_preset) }}"
+    value_template: "{{ not (schedule_on and was_on and new_preset == old_preset) }}"
 
   - if:
       - condition: template
-        value_template: "{{ use_memory and night_on and not was_on }}"
+        value_template: "{{ use_memory and starting }}"
     then:
       - action: input_text.set_value
         target:
@@ -171,29 +179,29 @@ actions:
       sequence:
         - variables:
             current: "{{ state_attr(repeat.item, 'preset_mode') }}"
-            orig: "{{ remembered.get(repeat.item, '') }}"
             target: >-
-              {% set t = state_attr(repeat.item, 'preset_heat_temperatures') %}
-              {% set temps = (t | from_json) if t is string else (t or {}) %}
-              {% if not night_on %}
-                {# Night ends. #}
-                {% if orig %}
-                  {{ orig if current in [old_preset, orig] else current }}
-                {% else %}
-                  {{ 'none' if current == old_preset else current }}
-                {% endif %}
-              {% elif orig %}
-                {# Was on a skip preset: take the lower of the two. #}
-                {% set nt = temps.get(new_preset) %}
-                {% set ot = temps.get(orig) %}
-                {% set lower = new_preset if (nt is number and ot is number and nt < ot) else orig %}
-                {{ lower if (not was_on or current in [old_preset, orig]) else current }}
-              {% elif current in skip_presets %}
-                {{ current }}
-              {% elif not was_on or current == old_preset %}
-                {{ new_preset }}
+              {% set prev = remembered.get(repeat.item, 'none') %}
+              {% if not schedule_on %}
+                {# Schedule ends: back to the previous preset unless changed by hand. #}
+                {{ prev if current == old_preset else current }}
               {% else %}
-                {{ current }}
+                {% set base = current if starting else prev %}
+                {% if base in skip_presets %}
+                  {% if use_memory %}
+                    {% set t = state_attr(repeat.item, 'preset_heat_temperatures') %}
+                    {% set temps = (t | from_json) if t is string else (t or {}) %}
+                    {% set nt = temps.get(new_preset) %}
+                    {% set bt = temps.get(base) %}
+                    {% set lower = new_preset if (nt is number and bt is number and nt < bt) else base %}
+                    {{ lower if (starting or current in [old_preset, base]) else current }}
+                  {% else %}
+                    {{ current }}
+                  {% endif %}
+                {% elif starting or current == old_preset %}
+                  {{ new_preset }}
+                {% else %}
+                  {{ current }}
+                {% endif %}
               {% endif %}
         - if:
             - condition: template
@@ -209,7 +217,7 @@ actions:
 
   - if:
       - condition: template
-        value_template: "{{ use_memory and not night_on }}"
+        value_template: "{{ use_memory and not schedule_on }}"
     then:
       - action: input_text.set_value
         target:
