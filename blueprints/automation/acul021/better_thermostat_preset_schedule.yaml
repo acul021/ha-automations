@@ -118,22 +118,34 @@ variables:
   memory: !input memory
 
 triggers:
-  # No from/to, so a switch between two adjacent schedule blocks with
-  # different data also triggers.
+  # Like the original: only off -> on and on -> off. Transitions from or to
+  # unavailable, for example during a restart, do not trigger. The memory
+  # keeps its data across restarts.
   - trigger: state
     entity_id: !input schedule_entity
+    from: "off"
+    to: "on"
+    id: start
+  - trigger: state
+    entity_id: !input schedule_entity
+    from: "on"
+    to: "off"
+    id: end
+  # A switch between two adjacent schedule blocks with a different preset.
+  - trigger: state
+    entity_id: !input schedule_entity
+    attribute: !input preset_attribute
+    id: block
 
 conditions:
-  # Ignore transitions from or to unavailable/unknown, for example during a
-  # restart. The memory keeps its data across restarts.
+  # When the schedule turns on or off, the preset attribute usually changes
+  # at the same moment, so the block trigger fires as well. Only count it
+  # while the schedule stays on, otherwise a second start would overwrite
+  # the memory with the preset that was just set.
   - condition: template
     value_template: >-
-      {{ trigger.from_state is not none and trigger.to_state is not none
-         and trigger.from_state.state in ['on', 'off']
-         and trigger.to_state.state in ['on', 'off'] }}
-  - condition: template
-    value_template: >-
-      {{ trigger.from_state.state == 'on' or trigger.to_state.state == 'on' }}
+      {{ trigger.id != 'block'
+         or (trigger.from_state.state == 'on' and trigger.to_state.state == 'on') }}
 
 actions:
   - variables:

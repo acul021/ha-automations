@@ -72,23 +72,27 @@ async def setup(hass: HomeAssistant, tmp_path: Path, memory_entry: MockConfigEnt
     hass.services.async_register("climate", "set_preset_mode", set_preset_mode)
     hass.states.async_set(SCHEDULE, "off", {})
 
-    async def create(**inputs) -> None:
-        config = {
-            "id": "night",
-            "alias": "Night",
+    def config(automation_id: str, thermostats: list[str], **inputs) -> dict:
+        return {
+            "id": automation_id,
+            "alias": automation_id.capitalize(),
             "use_blueprint": {
                 "path": BLUEPRINT,
                 "input": {
                     "schedule_entity": SCHEDULE,
-                    "thermostats": [CLIMATE],
+                    "thermostats": thermostats,
                     **inputs,
                 },
             },
         }
-        assert await async_setup_component(hass, "automation", {"automation": config})
+
+    async def create(*extra: dict, **inputs) -> None:
+        configs = [config("night", [CLIMATE], **inputs), *extra]
+        assert await async_setup_component(hass, "automation", {"automation": configs})
         await hass.async_block_till_done()
         assert hass.states.get(AUTOMATION).state == "on"
 
+    create.config = config
     return create
 
 
@@ -118,6 +122,34 @@ async def test_preset_from_schedule_data(hass: HomeAssistant, setup) -> None:
 
     await _schedule(hass, "off")
     assert _preset(hass) == "none"
+
+
+async def test_start_with_block_preset_keeps_memory(hass: HomeAssistant, setup) -> None:
+    """Turning on with a preset changes state and attribute at once.
+
+    Both the start and the block trigger fire. The block trigger must not
+    record the memory again, or the previous preset would be lost.
+    """
+    await setup(memory=MEMORY)
+    _set_climate(hass, "eco")
+
+    await _schedule(hass, "on", "sleep")
+    assert _preset(hass) == "sleep"
+    assert _memory(hass) == {AUTOMATION: {CLIMATE: "eco"}}
+
+    await _schedule(hass, "off")
+    assert _preset(hass) == "eco"
+
+
+async def test_attribute_only_change_does_nothing(hass: HomeAssistant, setup) -> None:
+    """Attribute changes while off (name, next_event) start no run."""
+    await setup(memory=MEMORY)
+    _set_climate(hass, "eco")
+
+    hass.states.async_set(SCHEDULE, "off", {"next_event": "2026-11-29T22:00:00+01:00"})
+    await hass.async_block_till_done()
+    assert hass.states.get(AUTOMATION).attributes["last_triggered"] is None
+    assert _preset(hass) == "eco"
 
 
 async def test_manual_change_stays(hass: HomeAssistant, setup) -> None:
@@ -174,6 +206,35 @@ async def test_switched_off_thermostat_untouched(hass: HomeAssistant, setup) -> 
     assert _preset(hass) == "eco"
     await _schedule(hass, "off")
     assert _preset(hass) == "eco"
+
+
+async def test_two_automations_share_one_memory(hass: HomeAssistant, setup) -> None:
+    """Both automations start on the same schedule change and use one memory."""
+    other = "climate.bt2"
+    await setup(setup.config("night2", [other], memory=MEMORY), memory=MEMORY)
+    _set_climate(hass, "eco")
+    hass.states.async_set(
+        other,
+        "heat",
+        {
+            "preset_mode": "comfort",
+            "preset_modes": list(TEMPS),
+            "preset_heat_temperatures": json.dumps(TEMPS),
+        },
+    )
+
+    await _schedule(hass, "on")
+    assert _preset(hass) == "sleep"
+    assert hass.states.get(other).attributes["preset_mode"] == "sleep"
+    assert _memory(hass) == {
+        AUTOMATION: {CLIMATE: "eco"},
+        "automation.night2": {other: "comfort"},
+    }
+
+    await _schedule(hass, "off")
+    assert _preset(hass) == "eco"
+    assert hass.states.get(other).attributes["preset_mode"] == "comfort"
+    assert _memory(hass) == {}
 
 
 async def test_restart_during_night_keeps_memory(hass: HomeAssistant, setup) -> None:
