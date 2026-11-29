@@ -5,12 +5,13 @@
 # - The preset comes from the additional data of the active schedule block
 #   (key configurable, default "preset"). Blocks without it use the default
 #   preset.
-# - With a memory helper, each thermostat gets back the preset it had before
-#   the schedule started, as long as nobody changed it in between. Without
-#   one, it gets "none" like in the original.
+# - With the memory sensor from packages/bt_preset_schedule_memory.yaml, each
+#   thermostat gets back the preset it had before the schedule started, as
+#   long as nobody changed it in between. Without it, it gets "none" like in
+#   the original.
 # - Thermostats on one of the "do not activate on" presets keep their preset.
-#   With a memory helper, they get whichever of their preset and the schedule
-#   preset has the lower temperature.
+#   With the memory sensor, they get whichever of their preset and the
+#   schedule preset has the lower temperature.
 # - A preset someone set by hand while the schedule is on stays.
 # - Thermostats that are switched off are left alone.
 
@@ -26,14 +27,19 @@ blueprint:
     Standard-Preset.
 
 
-    Mit Merker-Helfer bekommt jedes Thermostat am Ende des Zeitplans das
+    Mit dem Merker-Sensor bekommt jedes Thermostat am Ende des Zeitplans das
     Preset zurück, das es vorher hatte. Ohne Merker bekommt es "none". Wurde
     das Preset während des Zeitplans von Hand geändert, bleibt es.
 
 
     Thermostate auf einem der Presets unter "Nicht aktivieren bei" behalten
-    ihr Preset. Mit Merker-Helfer bekommen sie stattdessen das Preset mit der
-    niedrigeren Temperatur (ihr eigenes oder das aus dem Zeitplan).
+    ihr Preset. Mit dem Merker-Sensor bekommen sie stattdessen das Preset mit
+    der niedrigeren Temperatur (ihr eigenes oder das aus dem Zeitplan).
+
+
+    Den Merker-Sensor findet der Blueprint selbst. Er muss einmal angelegt
+    werden, siehe packages/bt_preset_schedule_memory.yaml unter
+    https://github.com/acul021/ha-automations.
   domain: automation
   input:
     schedule_entity:
@@ -76,7 +82,7 @@ blueprint:
       name: Nicht aktivieren bei
       description: >
         Thermostate auf einem dieser Presets behalten ihr Preset. Mit
-        Merker-Helfer bekommen sie das Preset mit der niedrigeren Temperatur.
+        Merker-Sensor bekommen sie das Preset mit der niedrigeren Temperatur.
       default: []
       selector:
         select:
@@ -89,16 +95,6 @@ blueprint:
             - home
             - sleep
             - activity
-    memory:
-      name: Merker-Helfer (optional)
-      description: >
-        Text-Helfer (input_text, maximale Länge 255). Speichert das Preset,
-        das jedes Thermostat vor dem Zeitplan hatte. Ohne Merker gehen die
-        Thermostate am Ende auf "none".
-      default: ""
-      selector:
-        entity:
-          domain: input_text
 
 mode: queued
 max_exceeded: silent
@@ -108,7 +104,6 @@ variables:
   preset_attribute: !input preset_attribute
   default_preset: !input default_preset
   skip_presets: !input skip_presets
-  memory: !input memory
 
 triggers:
   # No from/to, so a switch between two adjacent schedule blocks with
@@ -118,7 +113,7 @@ triggers:
 
 conditions:
   # Ignore transitions from or to unavailable/unknown, for example during a
-  # restart. The memory helper keeps its value across restarts.
+  # restart. The memory sensor keeps its attributes across restarts.
   - condition: template
     value_template: >-
       {{ trigger.from_state is not none and trigger.to_state is not none
@@ -139,10 +134,17 @@ actions:
       old_preset: >-
         {{ (trigger.from_state.attributes.get(preset_attribute) or default_preset)
            if was_on else '' }}
-      use_memory: "{{ memory is string and memory.startswith('input_text.') }}"
+      # The memory sensor from packages/bt_preset_schedule_memory.yaml,
+      # found by its marker attribute.
+      memory: >-
+        {{ states.sensor
+           | selectattr('attributes.bt_preset_schedule_memory', 'defined')
+           | map(attribute='entity_id') | first | default('') }}
+      use_memory: "{{ memory != '' }}"
+      automation_id: "{{ this.entity_id }}"
       active: "{{ thermostats | reject('is_state', 'off') | list }}"
-      # Previous presets. Only presets other than "none" are stored, to stay
-      # within the 255 characters of the text helper.
+      # Previous presets of this automation's thermostats. Only presets other
+      # than "none" are stored.
       remembered: >-
         {% if not use_memory %}
           {{ {} }}
@@ -156,8 +158,9 @@ actions:
           {% endfor %}
           {{ ns.d }}
         {% else %}
-          {% set m = states(memory) %}
-          {{ (m | from_json) if m.startswith('{') else {} }}
+          {% set all = state_attr(memory, 'presets') %}
+          {% set mine = all.get(automation_id) if all is mapping else none %}
+          {{ mine if mine is mapping else {} }}
         {% endif %}
 
   # A block change with the same preset changes nothing.
@@ -168,11 +171,10 @@ actions:
       - condition: template
         value_template: "{{ use_memory and starting }}"
     then:
-      - action: input_text.set_value
-        target:
-          entity_id: "{{ memory }}"
-        data:
-          value: "{{ remembered | to_json }}"
+      - event: bt_preset_schedule_memory
+        event_data:
+          automation: "{{ automation_id }}"
+          presets: "{{ remembered }}"
 
   - repeat:
       for_each: "{{ active }}"
@@ -219,8 +221,7 @@ actions:
       - condition: template
         value_template: "{{ use_memory and not schedule_on }}"
     then:
-      - action: input_text.set_value
-        target:
-          entity_id: "{{ memory }}"
-        data:
-          value: "{}"
+      - event: bt_preset_schedule_memory
+        event_data:
+          automation: "{{ automation_id }}"
+          presets: {}
