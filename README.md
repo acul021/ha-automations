@@ -49,7 +49,7 @@ Differences from the original:
 
 - The preset comes from the additional data of the active schedule block, for example `preset: eco`. The key is configurable (default `preset`). Blocks without it use the default preset.
 - With an Automation Memory sensor, each thermostat gets back the preset it had before the schedule started. Without one, it gets "none" like in the original. Several automations can share one memory, because each stores its data under its own entity ID.
-- A preset set by hand while the schedule is on stays.
+- A preset set by hand while the schedule is on stays until the next block with a different preset. At that block change the automation stores the hand-set preset as the previous one and sets the preset of the new block. If the schedule ends first, the hand-set preset stays.
 - Thermostats on one of the "do not activate on" presets keep their preset. With a memory, they get whichever of their own preset and the schedule preset has the lower temperature.
 - Thermostats that are switched off are left alone.
 

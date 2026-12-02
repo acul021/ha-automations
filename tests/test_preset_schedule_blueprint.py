@@ -164,6 +164,83 @@ async def test_manual_change_stays(hass: HomeAssistant, setup) -> None:
     assert _preset(hass) == "comfort"
 
 
+
+async def test_manual_change_becomes_previous_at_block_change(
+    hass: HomeAssistant, setup
+) -> None:
+    """A -> C by hand -> direct switch to block B: B is set, C is remembered."""
+    await setup(memory=MEMORY)
+    _set_climate(hass, "none")
+
+    await _schedule(hass, "on")
+    assert _preset(hass) == "sleep"
+
+    _set_climate(hass, "comfort")
+    await _schedule(hass, "on", "eco")
+    assert _preset(hass) == "eco"
+    assert _memory(hass) == {AUTOMATION: {CLIMATE: "comfort"}}
+
+    await _schedule(hass, "off")
+    assert _preset(hass) == "comfort"
+    assert _memory(hass) == {}
+
+
+async def test_manual_change_to_none_at_block_change(hass: HomeAssistant, setup) -> None:
+    """A preset set by hand to "none" replaces the remembered preset too."""
+    await setup(memory=MEMORY)
+    _set_climate(hass, "eco")
+
+    await _schedule(hass, "on")
+    assert _memory(hass) == {AUTOMATION: {CLIMATE: "eco"}}
+
+    _set_climate(hass, "none")
+    await _schedule(hass, "on", "away")
+    assert _preset(hass) == "away"
+    assert _memory(hass) == {AUTOMATION: {}}
+
+    await _schedule(hass, "off")
+    assert _preset(hass) == "none"
+
+
+async def test_manual_change_without_memory_at_block_change(
+    hass: HomeAssistant, setup
+) -> None:
+    await setup()
+    _set_climate(hass, "none")
+
+    await _schedule(hass, "on")
+    _set_climate(hass, "comfort")
+    await _schedule(hass, "on", "eco")
+    assert _preset(hass) == "eco"
+
+    await _schedule(hass, "off")
+    assert _preset(hass) == "none"
+
+
+async def test_manual_skip_preset_at_block_change(hass: HomeAssistant, setup) -> None:
+    """A skip preset set by hand counts as the thermostat's own preset."""
+    await setup(memory=MEMORY, skip_presets=["away", "comfort"])
+    _set_climate(hass, "none")
+
+    await _schedule(hass, "on")
+    assert _preset(hass) == "sleep"
+
+    # comfort (21) is higher than eco (17): eco, and comfort afterwards.
+    _set_climate(hass, "comfort")
+    await _schedule(hass, "on", "eco")
+    assert _preset(hass) == "eco"
+    assert _memory(hass) == {AUTOMATION: {CLIMATE: "comfort"}}
+
+    # away (16) is lower than sleep (18): stays on away.
+    _set_climate(hass, "away")
+    await _schedule(hass, "on", "sleep")
+    assert _preset(hass) == "away"
+    assert _memory(hass) == {AUTOMATION: {CLIMATE: "away"}}
+
+    await _schedule(hass, "off")
+    assert _preset(hass) == "away"
+
+
 async def test_skip_preset_keeps_lower(hass: HomeAssistant, setup) -> None:
     await setup(memory=MEMORY, skip_presets=["away", "comfort"])
 

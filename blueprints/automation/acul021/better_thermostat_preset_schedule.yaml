@@ -12,7 +12,9 @@
 # - Thermostats on one of the "do not activate on" presets keep their preset.
 #   With a memory, they get whichever of their preset and the schedule preset
 #   has the lower temperature.
-# - A preset someone set by hand while the schedule is on stays.
+# - A preset someone set by hand while the schedule is on stays until the
+#   next block with a different preset. At that block change it becomes the
+#   remembered preset, and the thermostat gets the preset of the new block.
 # - Thermostats that are switched off are left alone.
 
 blueprint:
@@ -29,7 +31,10 @@ blueprint:
 
     Mit Merker bekommt jedes Thermostat am Ende des Zeitplans das Preset
     zurück, das es vorher hatte. Ohne Merker bekommt es "none". Wurde das
-    Preset während des Zeitplans von Hand geändert, bleibt es.
+    Preset während des Zeitplans von Hand geändert, bleibt es bis zum nächsten
+    Block mit anderem Preset. Dann merkt sich die Automation das handgesetzte
+    Preset als vorheriges und setzt das Preset des neuen Blocks. Endet der
+    Zeitplan, bevor ein neuer Block beginnt, bleibt das handgesetzte Preset.
 
 
     Thermostate auf einem der Presets unter "Nicht aktivieren bei" behalten
@@ -152,6 +157,7 @@ actions:
       schedule_on: "{{ trigger.to_state.state == 'on' }}"
       was_on: "{{ trigger.from_state.state == 'on' }}"
       starting: "{{ schedule_on and not was_on }}"
+      block_change: "{{ schedule_on and was_on }}"
       new_preset: >-
         {{ (trigger.to_state.attributes.get(preset_attribute) or default_preset)
            if schedule_on else 'none' }}
@@ -161,25 +167,34 @@ actions:
       use_memory: "{{ memory is string and memory.startswith('sensor.') }}"
       automation_id: "{{ this.entity_id }}"
       active: "{{ thermostats | reject('is_state', 'off') | list }}"
+      # A thermostat whose preset differs from the old block's preset was
+      # changed by hand. At a block change, that preset replaces the
+      # remembered one.
+      changed_by_hand: >-
+        {{ active | reject('is_state_attr', 'preset_mode', old_preset) | list
+           if block_change else [] }}
       # Previous presets of this automation's thermostats. Only presets other
       # than "none" are stored.
       remembered: >-
         {% if not use_memory %}
           {{ {} }}
-        {% elif starting %}
+        {% else %}
           {% set ns = namespace(d={}) %}
-          {% for e in active %}
+          {% if not starting %}
+            {# The sensor shows all stored keys in its "data" attribute. #}
+            {% set all = state_attr(memory, 'data') %}
+            {% set mine = all.get(automation_id) if all is mapping else none %}
+            {% for e, p in (mine.items() if mine is mapping else []) if e not in changed_by_hand %}
+              {% set ns.d = dict(ns.d, **{e: p}) %}
+            {% endfor %}
+          {% endif %}
+          {% for e in (active if starting else changed_by_hand) %}
             {% set p = state_attr(e, 'preset_mode') %}
             {% if p and p != 'none' %}
               {% set ns.d = dict(ns.d, **{e: p}) %}
             {% endif %}
           {% endfor %}
           {{ ns.d }}
-        {% else %}
-          {# The sensor shows all stored keys in its "data" attribute. #}
-          {% set all = state_attr(memory, 'data') %}
-          {% set mine = all.get(automation_id) if all is mapping else none %}
-          {{ mine if mine is mapping else {} }}
         {% endif %}
 
   # A block change with the same preset changes nothing.
@@ -188,7 +203,7 @@ actions:
 
   - if:
       - condition: template
-        value_template: "{{ use_memory and starting }}"
+        value_template: "{{ use_memory and (starting or changed_by_hand | count > 0) }}"
     then:
       - action: automation_memory.set
         data:
@@ -207,22 +222,20 @@ actions:
                 {# Schedule ends: back to the previous preset unless changed by hand. #}
                 {{ prev if current == old_preset else current }}
               {% else %}
-                {% set base = current if starting else prev %}
+                {# At the start or after a change by hand, the current preset counts. #}
+                {% set base = prev if (block_change and current == old_preset) else current %}
                 {% if base in skip_presets %}
                   {% if use_memory %}
                     {% set t = state_attr(repeat.item, 'preset_heat_temperatures') %}
                     {% set temps = (t | from_json) if t is string else (t or {}) %}
                     {% set nt = temps.get(new_preset) %}
                     {% set bt = temps.get(base) %}
-                    {% set lower = new_preset if (nt is number and bt is number and nt < bt) else base %}
-                    {{ lower if (starting or current in [old_preset, base]) else current }}
+                    {{ new_preset if (nt is number and bt is number and nt < bt) else base }}
                   {% else %}
                     {{ current }}
                   {% endif %}
-                {% elif starting or current == old_preset %}
-                  {{ new_preset }}
                 {% else %}
-                  {{ current }}
+                  {{ new_preset }}
                 {% endif %}
               {% endif %}
         - if:
