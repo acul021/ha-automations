@@ -55,6 +55,22 @@ Import URL:
 https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_external_temperature.yaml
 ```
 
+### Danfoss Ally load balancing
+
+`blueprints/automation/acul021/danfoss_ally_load_balancing.yaml`
+
+Spreads the heat demand of a room over all its Danfoss Ally thermostats, as section 2.2 of the Danfoss Ally feature catalogue describes. Every 15 minutes and after a Home Assistant start, the automation averages the "load estimate" sensors of the room and writes the mean to the "load room mean" number of each Ally.
+
+The mean leaves out values below -500 (including -8000, which means invalid), unavailable sensors and values the Ally has not reported for more than 90 minutes. Without any valid value the automation writes -8000, which switches load balancing off. An Ally that gets no mean for 90 minutes goes back to normal mode on its own.
+
+Use it only in rooms with two or more Allys, and leave "load balancing enable" on (the default). Better Thermostat does not write the load room mean, so the blueprint works next to it.
+
+Import URL:
+
+```
+https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_load_balancing.yaml
+```
+
 ### Better Thermostat preset schedule
 
 `blueprints/automation/acul021/better_thermostat_preset_schedule.yaml`

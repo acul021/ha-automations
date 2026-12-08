@@ -1,0 +1,84 @@
+# Load balancing for Danfoss Ally thermostats in one room (ZHA or
+# Zigbee2MQTT), following the Danfoss Ally feature catalogue, section 2.2:
+#
+# - Each Ally reports its own load in "load estimate" (attribute 0x404A).
+# - The gateway averages the loads of all Allys in the room and sends the
+#   mean to each of them in "load room mean" (0x4040) every 15 minutes.
+# - Values below -500 (too low, down to -8000 = invalid) and values older
+#   than 90 minutes are left out of the mean.
+# - An Ally that gets no mean for 90 minutes goes back to normal mode.
+#   Sending -8000 switches load balancing off.
+# - Not for rooms with only one Ally.
+
+blueprint:
+  name: Danfoss Ally Lastausgleich
+  description: >
+    Verteilt die Heizlast gleichmäßig auf mehrere Danfoss Ally in einem Raum.
+
+
+    Alle 15 Minuten bildet die Automation den Mittelwert der gültigen
+    "Load estimate"-Werte und schreibt ihn in "Load room mean" jedes Allys.
+    Werte unter -500 (auch -8000 = ungültig), nicht verfügbare Sensoren und
+    Werte, die seit mehr als 90 Minuten nicht gemeldet wurden, zählen nicht.
+    Gibt es keinen gültigen Wert, schreibt sie -8000 und schaltet den
+    Lastausgleich damit aus.
+
+
+    Nur für Räume mit zwei oder mehr Allys. "Load balancing enable" muss an
+    jedem Ally an sein (Standard).
+  domain: automation
+  source_url: https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_load_balancing.yaml
+  input:
+    load_estimates:
+      name: Load estimate
+      description: Die "Load estimate"-Sensoren aller Allys im Raum.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: sensor
+    room_means:
+      name: Load room mean
+      description: Die "Load room mean"-Entities aller Allys im Raum.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: number
+
+mode: single
+
+variables:
+  load_estimates: !input load_estimates
+  room_means: !input room_means
+  # Danfoss: discard values below -500 and values older than 90 minutes.
+  valid_loads: >
+    {% set ns = namespace(loads=[]) %}
+    {% for s in expand(load_estimates) %}
+      {% if s.state | is_number
+            and s.state | float >= -500
+            and (now() - s.last_reported).total_seconds() <= 90 * 60 %}
+        {% set ns.loads = ns.loads + [s.state | float] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.loads }}
+  room_mean: >
+    {{ (valid_loads | sum / valid_loads | count) | round(0) | int
+       if valid_loads | count > 0 else -8000 }}
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/15"
+  - trigger: homeassistant
+    event: start
+
+actions:
+  - repeat:
+      for_each: "{{ room_means }}"
+      sequence:
+        - action: number.set_value
+          continue_on_error: true
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            value: "{{ room_mean }}"
