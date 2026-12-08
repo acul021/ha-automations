@@ -1,0 +1,143 @@
+# Writes the time to Danfoss Ally thermostats (and their white labels such as
+# Popp) paired through ZHA, following section 1.2 of the Danfoss Ally
+# feature catalogue.
+#
+# The Ally has no clock source of its own and expects the gateway to write
+# the six attributes of its Time cluster (0x000A). It loses the time at every
+# battery change, OTA update and reset. Without it, the weekly schedule does
+# not work, and valve exercise and the automatic adaptation run do not happen
+# at the right time.
+#
+# The ZHA quirk (zhaquirks/danfoss/thermostat.py) writes the time only when
+# the device is bound, which happens at pairing and at "Reconfigure". It
+# writes no daylight saving time attributes, and it takes the time zone from
+# Python's time.timezone, which counts seconds west of UTC while Zigbee
+# counts east. This blueprint writes all six attributes on every Home
+# Assistant start and once a day, the way Zigbee2MQTT does. Zigbee2MQTT also
+# writes the time when a device announces itself, for example after a
+# battery change. ZHA offers no trigger for that, so the blueprint writes to
+# a device as soon as its software error sensor reports
+# invalid_clock_information.
+#
+# Daylight saving time follows the EU rule: it starts on the last Sunday of
+# March and ends on the last Sunday of October, both at 01:00 UTC.
+
+blueprint:
+  name: Danfoss Ally Uhrzeit setzen (ZHA)
+  description: >
+    Schreibt Uhrzeit, Zeitzone und Sommerzeit in Danfoss-Ally-Thermostate
+    (auch Popp), die über ZHA gekoppelt sind. Der Ally verliert die Uhrzeit
+    bei jedem Batteriewechsel, und ZHA setzt sie nur beim Koppeln und beim
+    Neu konfigurieren.
+
+
+    Die Automation schreibt beim Start von Home Assistant und einmal am Tag
+    an alle Thermostate. Zeigt der Softwarefehler-Sensor eines Thermostats
+    "invalid_clock_information", schreibt sie sofort an dieses Thermostat.
+    Die Sommerzeit folgt der EU-Regel (letzter Sonntag im März bis letzter
+    Sonntag im Oktober).
+  domain: automation
+  source_url: https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_zha_time_sync.yaml
+  input:
+    thermostats:
+      name: Thermostate
+      description: Die Danfoss-Ally- oder Popp-Geräte in ZHA.
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: zha
+    error_sensors:
+      name: Softwarefehler-Sensoren (optional)
+      description: >
+        Die Sensoren "Softwarefehler" der Thermostate. Meldet einer
+        invalid_clock_information, zum Beispiel nach einem Batteriewechsel,
+        bekommt dieses Thermostat sofort die Uhrzeit.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: sensor
+              integration: zha
+    time_of_day:
+      name: Uhrzeit
+      description: Wann die Automation täglich schreibt.
+      default: "04:00:00"
+      selector:
+        time:
+
+mode: queued
+max: 20
+
+variables:
+  thermostats: !input thermostats
+  # A lost clock gets only its own device; the other triggers write to all.
+  targets: >
+    {{ [device_id(trigger.entity_id)]
+       if trigger.id == 'clock_lost' else thermostats }}
+  # Zigbee counts time in seconds since 2000-01-01 00:00 UTC.
+  zigbee_epoch: 946684800
+  dst_start_utc: >
+    {% set last = as_datetime(now().year ~ '-03-31T01:00:00+00:00') %}
+    {{ (last - timedelta(days=(last.weekday() + 1) % 7)).isoformat() }}
+  dst_end_utc: >
+    {% set last = as_datetime(now().year ~ '-10-31T01:00:00+00:00') %}
+    {{ (last - timedelta(days=(last.weekday() + 1) % 7)).isoformat() }}
+  in_dst: >
+    {{ as_datetime(dst_start_utc) <= now() < as_datetime(dst_end_utc) }}
+  # Standard time offset east of UTC, without the daylight saving shift.
+  time_zone: >
+    {{ (now().utcoffset().total_seconds() - (3600 if in_dst else 0)) | int }}
+  # Time cluster attributes other than the time itself, by attribute id.
+  # dst_end is the last second of daylight saving time.
+  attributes: >
+    {{ [
+      {'id': 1, 'value': 2},
+      {'id': 2, 'value': time_zone},
+      {'id': 3, 'value': (as_timestamp(dst_start_utc) | int) - zigbee_epoch},
+      {'id': 4, 'value': (as_timestamp(dst_end_utc) | int) - zigbee_epoch - 1},
+      {'id': 5, 'value': 3600},
+    ] }}
+
+triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: time
+    at: !input time_of_day
+  - trigger: state
+    id: clock_lost
+    entity_id: !input error_sensors
+    attribute: invalid_clock_information
+    to: true
+
+actions:
+  - repeat:
+      for_each: "{{ targets }}"
+      sequence:
+        - variables:
+            ieee: >
+              {{ (device_attr(repeat.item, 'identifiers')
+                  | selectattr(0, 'eq', 'zha') | first)[1] }}
+        - repeat:
+            for_each: "{{ attributes }}"
+            sequence:
+              - action: zha.set_zigbee_cluster_attribute
+                continue_on_error: true
+                data:
+                  ieee: "{{ ieee }}"
+                  endpoint_id: 1
+                  cluster_id: 10
+                  cluster_type: in
+                  attribute: "{{ repeat.item.id }}"
+                  value: "{{ repeat.item.value }}"
+        # The time goes last, so it is as fresh as possible.
+        - action: zha.set_zigbee_cluster_attribute
+          continue_on_error: true
+          data:
+            ieee: "{{ ieee }}"
+            endpoint_id: 1
+            cluster_id: 10
+            cluster_type: in
+            attribute: 0
+            value: "{{ (now().timestamp() | int) - zigbee_epoch }}"

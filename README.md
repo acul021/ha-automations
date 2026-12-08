@@ -71,6 +71,24 @@ Import URL:
 https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_load_balancing.yaml
 ```
 
+### Danfoss Ally time sync for ZHA
+
+`blueprints/automation/acul021/danfoss_ally_zha_time_sync.yaml`
+
+Writes the time to Danfoss Ally thermostats and white labels such as Popp that are paired through ZHA. The Ally has no clock source of its own and loses the time at every battery change, OTA update and reset. Without it, the weekly schedule does not work, and valve exercise and the automatic adaptation run do not happen at the right time (Danfoss Ally feature catalogue, section 1.2). ZHA shows this as `invalid_clock_information` on the software error sensor.
+
+The ZHA quirk writes the time only at pairing and at "Reconfigure". It writes no daylight saving time attributes, and it takes the time zone from Python's `time.timezone`, which counts seconds west of UTC while Zigbee counts east. The blueprint writes all six attributes of the Time cluster (0x000A) with `zha.set_zigbee_cluster_attribute` after every Home Assistant start and once a day, the way Zigbee2MQTT does. Daylight saving time follows the EU rule: from the last Sunday of March to the last Sunday of October, both at 01:00 UTC.
+
+Zigbee2MQTT also writes the time when a device announces itself, for example after a battery change. ZHA has no trigger for that. Instead, the blueprint optionally takes the software error sensors of the thermostats. As soon as one of them reports `invalid_clock_information`, that thermostat gets the time right away.
+
+Zigbee2MQTT sets the time on its own, so the blueprint is only for ZHA.
+
+Import URL:
+
+```
+https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_zha_time_sync.yaml
+```
+
 ### Better Thermostat preset schedule
 
 `blueprints/automation/acul021/better_thermostat_preset_schedule.yaml`
