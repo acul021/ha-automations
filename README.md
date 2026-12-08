@@ -39,6 +39,22 @@ Example:
 
 ## Blueprints
 
+### Danfoss Ally external temperature
+
+`blueprints/automation/acul021/danfoss_ally_external_temperature.yaml`
+
+Writes the temperature of a room sensor to the external temperature number entity of one or more Danfoss Ally thermostats. It works with ZHA and Zigbee2MQTT because it only calls `number.set_value`.
+
+With `radiator_covered` on, the Ally needs a new value at most every 30 minutes and no more often than every 5 minutes. After 35 minutes without one it uses its own sensor again. The automation writes on every new sensor value, at an interval of 5, 10 or 15 minutes (default 15), and after a Home Assistant start. At 15 minutes one lost write still leaves the next one within 30 minutes.
+
+All selected thermostats get the value of the same sensor, so create one automation per room. A thermostat that does not answer does not stop the others.
+
+Import URL:
+
+```
+https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_external_temperature.yaml
+```
+
 ### Better Thermostat preset schedule
 
 `blueprints/automation/acul021/better_thermostat_preset_schedule.yaml`
