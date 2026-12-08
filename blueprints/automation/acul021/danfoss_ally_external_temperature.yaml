@@ -1,0 +1,83 @@
+# Sends the temperature of a room sensor to the external temperature of one
+# or more Danfoss Ally thermostats (number entity, ZHA or Zigbee2MQTT).
+#
+# With radiator_covered on, the Ally needs a new value at most every
+# 30 minutes and at least 5 minutes apart. After 35 minutes without one it
+# falls back to its own sensor. The automation writes on every new sensor
+# value, at a fixed interval of 5, 10 or 15 minutes, and after a restart.
+
+blueprint:
+  name: Danfoss Ally externe Raumtemperatur
+  description: >
+    Schreibt die Temperatur eines Raumsensors in die externe Temperatur von
+    einem oder mehreren Danfoss Ally.
+
+
+    Die Automation schreibt bei jedem neuen Sensorwert, im gewählten
+    Intervall und nach einem Neustart. Mit radiator_covered an braucht der
+    Ally spätestens alle 30 Minuten einen neuen Wert, sonst nimmt er wieder
+    seinen eigenen Sensor.
+  domain: automation
+  source_url: https://github.com/acul021/ha-automations/blob/main/blueprints/automation/acul021/danfoss_ally_external_temperature.yaml
+  input:
+    temperature_sensor:
+      name: Raumsensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: temperature
+    thermostats:
+      name: Thermostate
+      description: Die number-Entities für die externe Temperatur der Allys.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: number
+    interval:
+      name: Intervall
+      description: >
+        Wie oft die Temperatur auch ohne neuen Sensorwert geschrieben wird.
+        15 Minuten lassen Platz für einen verlorenen Schreibbefehl, bevor
+        der Ally nach 35 Minuten auf seinen eigenen Sensor zurückfällt.
+      default: "/15"
+      selector:
+        select:
+          options:
+            - label: Alle 5 Minuten
+              value: "/5"
+            - label: Alle 10 Minuten
+              value: "/10"
+            - label: Alle 15 Minuten
+              value: "/15"
+
+mode: single
+
+variables:
+  sensor: !input temperature_sensor
+  thermostats: !input thermostats
+
+triggers:
+  - trigger: state
+    entity_id: !input temperature_sensor
+    to: null
+  - trigger: time_pattern
+    minutes: !input interval
+  - trigger: homeassistant
+    event: start
+
+conditions:
+  - condition: template
+    value_template: "{{ states(sensor) | is_number }}"
+
+actions:
+  - repeat:
+      for_each: "{{ thermostats }}"
+      sequence:
+        - action: number.set_value
+          continue_on_error: true
+          target:
+            entity_id: "{{ repeat.item }}"
+          data:
+            value: "{{ states(sensor) | float | round(1) }}"
